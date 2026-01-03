@@ -1,22 +1,52 @@
-## Music Decryptor
+# QQ Music Decryptor (Web UI)
 
-Just batch decrypt the vip songs downloaded by QQMusic.
-You should have vip privilege to download songs.
+这是一个基于 Frida 的 QQ 音乐 `.mflac` 和 `.mgg` 文件解密工具，提供了现代化的 Web 操作界面。
 
-Simplified version of [decrypt-mflac-frida](https://github.com/yllhwa/decrypt-mflac-frida)
+## ✨ 主要功能
 
-Supports:
-- Platform: Windows10/11
-- App version: Latest QQMusic (2025.04.12)
-- Format: *.mflac, *.mgg
- 
-## Usage
-1. Launch QQMusic and download the music
-2. run the following command
+*   **现代化 Web 界面**：简洁美观的 UI，操作直观。
+*   **拖拽上传**：支持直接将文件或文件夹拖入网页进行解密。
+*   **批量解密**：一键处理多个加密文件。
+*   **在线试听**：解密完成后可直接在网页上播放音频，支持无缝切换。
+*   **批量下载**：支持单曲下载或将解密后的文件自动打包成 ZIP 批量下载。
+*   **原生支持**：保留了调用原生文件夹选择器的能力。
+
+## 🛠️ 环境要求
+
+*   Windows 10/11
+*   Python 3.8+
+
+## 📦 安装与启动
+
+1.  **克隆或下载本项目**
+
+2.  **安装依赖**
     ```bash
     pip install -r requirements.txt
-    python main.py -i <input_dir> -o <output_dir>
     ```
 
-## Warning
-This tool is only for educational purposes and is not intended for commercial use.
+3.  **启动 Web 服务**
+    确保 QQ 音乐客户端正在运行，然后执行：
+    ```bash
+    python app.py
+    ```
+
+4.  **访问页面**
+    打开浏览器访问：`http://127.0.0.1:5000`
+
+## 📖 使用指南
+
+1.  打开网页后，你可以点击上传区域选择包含加密音乐的文件夹，或者直接将 `.mflac` / `.mgg` 文件拖入框内。
+2.  点击 **"开始解密"** 按钮。
+3.  等待解密完成后，下方会显示歌曲列表。
+4.  你可以点击歌曲名进行 **在线试听**，或者勾选需要的歌曲点击 **"批量打包下载"**。
+
+## 🙏 致谢
+
+本项目的核心解密逻辑源自 **ericjuice** 的开源项目。感谢原作者的贡献！
+
+*   **Core Kernel**: [ericjuice/music-decryptor](https://github.com/ericjuice/music-decryptor.git)
+
+## ⚠️ 免责声明
+
+本工具仅供学习和技术研究使用，严禁用于任何商业用途或非法传播版权内容。请支持正版音乐。

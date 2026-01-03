@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QQ 音乐解密工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        .terminal {
+            font-family: 'Consolas', 'Monaco', monospace;
+            background-color: #1e1e1e;
+            color: #d4d4d4;
+            height: 200px;
+            overflow-y: auto;
+            padding: 1rem;
+            border-radius: 0.5rem;
+        }
+        .log-line { margin-bottom: 0.25rem; }
+        .log-error { color: #f87171; }
+        .log-success { color: #4ade80; }
+        .log-info { color: #60a5fa; }
+        
+        .drop-zone {
+            border: 2px dashed #cbd5e1;
+            transition: all 0.2s;
+        }
+        .drop-zone.active {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-8 pb-32"> <!-- pb-32 for fixed player -->
+    <div id="app" class="max-w-4xl mx-auto">
+        <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
+            <h1 class="text-2xl font-bold mb-6 text-gray-800 border-b pb-4">QQ 音乐文件解密器</h1>
+            
+            <div class="grid grid-cols-1 gap-6 mb-6">
+                <!-- Input Directory -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">输入文件 (支持拖拽上传或选择文件夹)</label>
+                    
+                    <!-- Drop Zone -->
+                    <div 
+                        class="drop-zone rounded-lg p-6 text-center cursor-pointer mb-2"
+                        :class="{ 'active': isDragging }"
+                        @dragenter.prevent="isDragging = true"
+                        @dragover.prevent="isDragging = true"
+                        @dragleave.prevent="isDragging = false"
+                        @drop.prevent="handleDrop"
+                        @click="openNativeDialog('input')"
+                    >
+                        <div v-if="uploading" class="text-blue-600">
+                            <svg class="animate-spin h-8 w-8 mx-auto mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            正在上传...
+                        </div>
+                        <div v-else>
+                            <p class="text-lg text-gray-600 font-medium mb-1">点击选择文件夹 或 拖拽文件到这里</p>
+                            <p class="text-sm text-gray-400">支持 .mflac, .mgg 文件</p>
+                        </div>
+                    </div>
+
+                    <!-- Selected/Uploaded Files List -->
+                    <div v-if="uploadedFiles.length > 0" class="mt-4 border rounded p-3 bg-gray-50">
+                        <div class="text-sm font-medium text-gray-700 mb-2">已选择文件 (${uploadedFiles.length}):</div>
+                        <ul class="max-h-32 overflow-y-auto text-sm text-gray-600 list-disc list-inside">
+                            <li v-for="file in uploadedFiles" :key="file">${file}</li>
+                        </ul>
+                    </div>
+                    
+                    <!-- Manual Input Fallback (Hidden if drag drop used, or show as path) -->
+                    <div v-else-if="inputDir" class="mt-2 flex gap-2">
+                        <input type="text" v-model="inputDir" readonly class="flex-1 border rounded-md px-3 py-2 text-sm text-gray-600 bg-gray-50" placeholder="当前选中的路径...">
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end mb-6">
+                <button 
+                    @click="startDecrypt" 
+                    :disabled="isRunning || !inputDir || uploading"
+                    :class="{'opacity-50 cursor-not-allowed': isRunning || !inputDir || uploading}"
+                    class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-md transition flex items-center gap-2">
+                    <span v-if="isRunning">
+                        <svg class="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                    </span>
+                    ${ isRunning ? '正在解密...' : '开始解密' }
+                </button>
+            </div>
+
+            <!-- Result List -->
+            <div v-if="files.length > 0" class="mb-6">
+                <h3 class="font-bold text-lg mb-4 text-gray-800">解密结果</h3>
+                
+                <!-- Batch Actions -->
+                <div class="flex justify-between items-center mb-4 bg-gray-50 p-3 rounded">
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" v-model="allSelected" @change="toggleSelectAll" class="rounded text-blue-600 focus:ring-blue-500 h-4 w-4">
+                        <span class="text-sm text-gray-600">全选</span>
+                    </div>
+                    <button 
+                        @click="downloadBatchZip" 
+                        :disabled="!hasSelected || isZipping"
+                        class="bg-green-600 hover:bg-green-700 text-white text-sm font-bold py-1 px-4 rounded disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
+                        <span v-if="isZipping" class="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full"></span>
+                        批量打包下载
+                    </button>
+                </div>
+
+                <div class="bg-white rounded border divide-y">
+                    <div v-for="file in files" :key="file.name" class="p-4 hover:bg-gray-50 flex items-center gap-4" :class="{'bg-blue-50': currentFile && currentFile.name === file.name}">
+                        <input type="checkbox" v-model="file.selected" class="rounded text-blue-600 focus:ring-blue-500 h-4 w-4 flex-shrink-0">
+                        
+                        <div class="flex-1 min-w-0 cursor-pointer" @click="playFile(file)">
+                            <div class="font-medium text-gray-900 truncate" :title="file.name">${ file.name }</div>
+                            <div v-if="currentFile && currentFile.name === file.name" class="text-xs text-blue-600 flex items-center gap-1 mt-1">
+                                <span class="animate-pulse">▶</span> 正在播放
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-3 flex-shrink-0">
+                            <!-- Play Button (Icon) -->
+                            <button @click="playFile(file)" class="text-gray-500 hover:text-blue-600 p-2 rounded-full hover:bg-gray-100 transition">
+                                <svg v-if="currentFile && currentFile.name === file.name && isPlaying" class="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
+                                    <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zM7 8a1 1 0 012 0v4a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v4a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"></path>
+                                </svg>
+                                <svg v-else class="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
+                                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path>
+                                </svg>
+                            </button>
+                            
+                            <!-- Download Button -->
+                            <a :href="file.downloadUrl" :download="file.name" class="text-gray-500 hover:text-green-600 p-2 rounded-full hover:bg-gray-100 transition" title="下载">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                                </svg>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Terminal Output -->
+            <div class="terminal" ref="terminal">
+                <div v-if="logs.length === 0" class="text-gray-500 italic">等待开始...</div>
+                <div v-for="(log, index) in logs" :key="index" :class="getLogClass(log)" class="log-line">
+                    ${ log }
+                </div>
+            </div>
+        </div>
+        
+        <!-- Fixed Bottom Player -->
+        <div v-show="currentFile" class="fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg p-4 transform transition-transform duration-300 ease-in-out z-50">
+            <div class="max-w-4xl mx-auto flex items-center gap-4">
+                <div class="flex-1 min-w-0">
+                    <div class="font-bold text-gray-800 truncate">${ currentFile ? currentFile.name : '' }</div>
+                </div>
+                <!-- Removed autoplay, manual control in script -->
+                <audio ref="audioPlayer" controls class="w-full max-w-lg" 
+                    @play="isPlaying = true" 
+                    @pause="isPlaying = false"
+                    @ended="isPlaying = false"
+                    preload="metadata"
+                >
+                </audio>
+                <button @click="closePlayer" class="text-gray-400 hover:text-gray-600">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, nextTick } = Vue;
+
+        const app = createApp({
+            setup() {
+                const inputDir = ref('');
+                const uploadedFiles = ref([]);
+                const logs = ref([]);
+                const isRunning = ref(false);
+                const terminal = ref(null);
+                const isDragging = ref(false);
+                const uploading = ref(false);
+                const files = ref([]);
+                const allSelected = ref(false);
+                const currentFile = ref(null);
+                const audioPlayer = ref(null);
+                const isPlaying = ref(false);
+                const isZipping = ref(false);
+
+                const hasSelected = computed(() => files.value.some(f => f.selected));
+
+                const getLogClass = (msg) => {
+                    if (msg.toLowerCase().includes('error') || msg.toLowerCase().includes('failed')) return 'log-error';
+                    if (msg.toLowerCase().includes('success') || msg.toLowerCase().includes('done')) return 'log-success';
+                    return 'log-info';
+                };
+
+                const startDecrypt = () => {
+                    if (!inputDir.value) return;
+                    
+                    isRunning.value = true;
+                    logs.value = [];
+                    files.value = []; 
+                    closePlayer(); // Reset player gracefully
+                    logs.value.push("Starting decryption process...");
+                    
+                    const eventSource = new EventSource(`/stream?input_dir=${encodeURIComponent(inputDir.value)}`);
+
+                    eventSource.onmessage = (event) => {
+                        if (event.data === "[DONE]") {
+                            eventSource.close();
+                            isRunning.value = false;
+                            logs.value.push("Process finished.");
+                        } else if (event.data.startsWith("[FILES]")) {
+                            try {
+                                const newFiles = JSON.parse(event.data.substring(7));
+                                files.value = newFiles.map(f => ({ ...f, selected: false }));
+                                logs.value.push("File list updated.");
+                            } catch (e) {
+                                console.error("Failed to parse file list", e);
+                            }
+                        } else if (event.data.startsWith("[DOWNLOAD]")) {
+                             // Ignore legacy download signal
+                        } else {
+                            logs.value.push(event.data);
+                            nextTick(() => {
+                                if (terminal.value) {
+                                    terminal.value.scrollTop = terminal.value.scrollHeight;
+                                }
+                            });
+                        }
+                    };
+
+                    eventSource.onerror = (error) => {
+                        console.error('EventSource failed:', error);
+                        logs.value.push("Connection error occurred.");
+                        eventSource.close();
+                        isRunning.value = false;
+                    };
+                };
+
+                const openNativeDialog = async (target) => {
+                    try {
+                        const res = await fetch('/api/dialog/folder');
+                        const data = await res.json();
+                        if (data.path) {
+                            if (target === 'input') {
+                                inputDir.value = data.path;
+                                uploadedFiles.value = []; 
+                            }
+                        }
+                    } catch (e) {
+                        console.error(e);
+                        alert("无法打开文件夹选择器");
+                    }
+                };
+
+                const handleDrop = async (e) => {
+                    isDragging.value = false;
+                    const dropFiles = e.dataTransfer.files;
+                    if (dropFiles.length === 0) return;
+
+                    uploading.value = true;
+                    const formData = new FormData();
+                    for (let i = 0; i < dropFiles.length; i++) {
+                        formData.append('files[]', dropFiles[i]);
+                    }
+
+                    try {
+                        const res = await fetch('/api/upload', {
+                            method: 'POST',
+                            body: formData
+                        });
+                        const data = await res.json();
+                        if (data.path) {
+                            inputDir.value = data.path;
+                            uploadedFiles.value = data.files || [];
+                            logs.value.push(`Uploaded ${data.count} files to temporary directory.`);
+                        }
+                    } catch (e) {
+                        console.error(e);
+                        alert("上传失败");
+                    } finally {
+                        uploading.value = false;
+                    }
+                };
+
+                const toggleSelectAll = () => {
+                    files.value.forEach(f => f.selected = allSelected.value);
+                };
+
+                const downloadBatchZip = async () => {
+                    const selected = files.value.filter(f => f.selected);
+                    if (selected.length === 0) return;
+                    
+                    isZipping.value = true;
+                    try {
+                        const filePaths = selected.map(f => f.relPath);
+                        
+                        const response = await fetch('/api/batch-download', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({ files: filePaths })
+                        });
+                        
+                        if (!response.ok) throw new Error('Download failed');
+                        
+                        const blob = await response.blob();
+                        const url = window.URL.createObjectURL(blob);
+                        const link = document.createElement('a');
+                        link.href = url;
+                        // Get filename from header or default
+                        link.download = `batch_download_${Date.now()}.zip`; 
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        window.URL.revokeObjectURL(url);
+                        
+                        logs.value.push("Batch download started.");
+                    } catch (e) {
+                        console.error(e);
+                        logs.value.push("Error creating batch download.");
+                    } finally {
+                        isZipping.value = false;
+                    }
+                };
+                
+                const playFile = async (file) => {
+                    const player = audioPlayer.value;
+                    if (!player) return;
+
+                    if (currentFile.value && currentFile.value.name === file.name) {
+                        // Toggle play/pause
+                        if (isPlaying.value) player.pause();
+                        else player.play();
+                    } else {
+                        // Switch file gracefully to avoid ERR_ABORTED
+                        player.pause();
+                        player.currentTime = 0;
+                        // player.src = ''; // Optional: clear src first? often not needed if we set new one immediately
+                        
+                        currentFile.value = file;
+                        
+                        // Wait for DOM update to propagate new src
+                        await nextTick();
+                        
+                        // Set src manually if needed, or rely on binding. 
+                        // Binding :src="currentFile.url" handles it.
+                        // Play explicitly
+                        try {
+                            await player.play();
+                        } catch (e) {
+                            console.log("Autoplay prevented or interrupted", e);
+                        }
+                    }
+                };
+                
+                const closePlayer = () => {
+                    const player = audioPlayer.value;
+                    if (player) {
+                        player.pause();
+                        player.currentTime = 0;
+                    }
+                    currentFile.value = null;
+                    isPlaying.value = false;
+                };
+
+                return {
+                    inputDir, uploadedFiles, logs, isRunning, startDecrypt, getLogClass, terminal,
+                    isDragging, uploading, handleDrop, openNativeDialog,
+                    files, allSelected, toggleSelectAll, downloadBatchZip, hasSelected,
+                    currentFile, playFile, isPlaying, audioPlayer, closePlayer, isZipping
+                };
+            }
+        });
+        
+        app.config.compilerOptions.delimiters = ['${', '}'];
+        app.mount('#app');
+    </script>
+</body>
+</html>
